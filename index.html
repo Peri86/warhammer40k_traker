@@ -288,8 +288,11 @@
         <button class="act-btn primary" id="pickPhotoBtn">📸 Fer / triar foto</button>
         <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
         <select class="fsel" id="modelSelect" style="margin:0">
-          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-          <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+          <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+          <option value="gemini-2.5-flash">gemini-2.5-flash (antic)</option>
+          <option value="gemini-2.5-pro">gemini-2.5-pro (antic)</option>
         </select>
       </div>
       <img id="previewImg" alt="Previsualització" style="display:none;width:100%;max-height:240px;object-fit:contain;border:1px solid var(--line);margin-bottom:12px;">
@@ -602,10 +605,7 @@
   async function identifyUnitWithAI(base64Jpeg){
     const key = ($("apiKeyInput").value || "").trim();
     if(!key) throw new Error("Falta la clau API de Gemini.");
-    if(key.startsWith("AQ.")){
-      throw new Error("Aquesta clau comença per AQ. (sembla un token/credencial no estàndard). Cal una API key de Google AI Studio que comenci per AIza...");
-    }
-    const model = $("modelSelect").value || "gemini-2.5-flash";
+    const model = $("modelSelect").value || "gemini-3.8-flash";
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
     const catalogSummary = state.units.map(u => ({ id: u.id, name: u.name, faction: u.faction, role: u.role }));
     const body = {
