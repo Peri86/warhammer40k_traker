@@ -1,82 +1,679 @@
-<!-- ... existing code ... -->
-    // Redueix la mida de la imatge abans d'enviar-la a l'API per estalviar dades i latència
-    const img = new Image();
-    img.onload = async () => {
-      const maxDim = 1280;
-      let w = img.width, h = img.height;
-      if(w > maxDim || h > maxDim){
-        if(w > h){ h = Math.round(h * maxDim / w); w = maxDim; }
-        else{ w = Math.round(w * maxDim / h); h = maxDim; }
-      }
-      const c = document.createElement("canvas");
-      c.width = w; c.height = h;
-      const ctx = c.getContext("2d");
-      ctx.drawImage(img, 0, 0, w, h);
-      const base64Data = c.toDataURL("image/jpeg", 0.88).split(",")[1];
-      lastCapturedBase64 = base64Data;
+<!doctype html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tracker de Batalla — Warhammer 40,000 (11a ed.)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=EB+Garamond:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --iron-950:#0a0a0c;
+    --iron-900:#131217;
+    --iron-800:#1b1a20;
+    --iron-700:#28262e;
+    --gold:#b8923f;
+    --gold-bright:#d9b563;
+    --bone:#d9d2bf;
+    --bone-dim:#8b8577;
+    --p1:#9a2323;
+    --p1-glow:rgba(154,35,35,.35);
+    --p2:#2f6f8f;
+    --p2-glow:rgba(47,111,143,.35);
+    --line: rgba(184,146,63,.28);
+    box-sizing:border-box;
+    padding-top:env(safe-area-inset-top,0px);
+    padding-bottom:env(safe-area-inset-bottom,0px);
+    color-scheme:dark;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0;
+    background:
+      radial-gradient(1200px 700px at 50% -10%, #1a1820 0%, var(--iron-950) 60%),
+      var(--iron-950);
+    color:var(--bone);
+    font-family:'EB Garamond', Georgia, 'Times New Roman', serif;
+    min-height:100vh;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding:24px 16px 76px;
+  }
+  .display{font-family:'Cinzel', Georgia, serif;}
 
-      try{
-        const candidates = await identifyUnitWithAI(base64Data);
-        renderScanCandidates(candidates);
-      }catch(err){
-        console.error("Error escàner IA:", err);
-        showToast("Error d'IA: " + (err && err.message ? err.message : "no s'ha pogut analitzar"));
-        // Mostra el llistat manual sense fer veure que l'IA ha encertat
-        renderScanCandidates([]);
-      }
-    };
-<!-- ... existing code ... -->
+  /* ---------- Top bar ---------- */
+  .brand{text-align:center; margin-bottom:18px;}
+  .brand h1{
+    font-family:'Cinzel', serif; font-weight:900; letter-spacing:.06em;
+    font-size:clamp(22px, 3vw, 32px); margin:0; color:var(--bone);
+    text-shadow:0 0 18px rgba(184,146,63,.25);
+  }
+  .brand h1 span{color:var(--gold-bright);}
+  .brand p{margin:6px 0 0; color:var(--bone-dim); font-style:italic; font-size:14px;}
+
+  .controlbar{
+    width:100%; max-width:980px; display:flex; flex-wrap:wrap;
+    gap:12px; align-items:stretch; justify-content:center; margin-bottom:18px;
+  }
+  .chip{
+    background:var(--iron-900); border:1px solid var(--line);
+    padding:10px 16px; display:flex; align-items:center; gap:12px; min-width:180px;
+  }
+  .chip .label{
+    font-family:'Cinzel', serif; font-size:11px; letter-spacing:.14em;
+    color:var(--gold); text-transform:uppercase;
+  }
+  .stepper{display:flex; align-items:center; gap:10px;}
+  .stepper .val{
+    font-family:'Cinzel', serif; font-size:22px; font-weight:700;
+    min-width:1.4ch; text-align:center; color:var(--bone);
+  }
+  .mini-btn{
+    width:30px; height:30px; border:1px solid var(--line); background:var(--iron-800);
+    color:var(--gold-bright); font-size:16px; cursor:pointer;
+    display:flex; align-items:center; justify-content:center; font-family:'Cinzel', serif;
+  }
+  .mini-btn:hover{background:var(--iron-700);}
+  .phase-chip{flex:1 1 320px; min-width:280px;}
+  .phase-list{display:flex; flex-wrap:wrap; gap:6px;}
+  .phase-btn{
+    border:1px solid var(--line); background:transparent; color:var(--bone-dim);
+    font-family:'EB Garamond', serif; font-size:13px; padding:6px 10px; cursor:pointer;
+  }
+  .phase-btn.active{
+    background:var(--gold); border-color:var(--gold); color:var(--iron-950); font-weight:600;
+  }
+
+  .actions-row{
+    width:100%; max-width:980px; display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; margin-bottom:18px;
+  }
+  .act-btn{
+    padding:11px 14px; background:var(--iron-900); border:1px solid var(--gold);
+    color:var(--gold-bright); font-family:'Cinzel', serif; font-size:12px;
+    letter-spacing:.08em; text-transform:uppercase; cursor:pointer;
+  }
+  .act-btn:hover{background:var(--gold); color:var(--iron-950); font-weight:700;}
+  .act-btn.primary{background:rgba(184,146,63,.16);}
+
+  /* ---------- Battlefield ---------- */
+  .battlefield{
+    width:100%; max-width:980px; display:grid;
+    grid-template-columns:1fr auto 1fr; gap:18px; align-items:stretch;
+  }
+  @media (max-width:760px){
+    .battlefield{grid-template-columns:1fr;}
+    .divider{order:2; flex-direction:row; padding:8px 0;}
+  }
+  .panel{
+    background:linear-gradient(180deg, var(--iron-900), var(--iron-800));
+    border:1px solid var(--line); padding:20px 22px 24px; position:relative;
+  }
+  .panel::before{content:""; position:absolute; top:0; left:0; right:0; height:3px; background:var(--p-color);}
+  .panel[data-player="1"]{--p-color:var(--p1);}
+  .panel[data-player="2"]{--p-color:var(--p2);}
+  .panel.active{border-color:var(--p-color); box-shadow:0 0 0 1px var(--p-color), 0 0 28px rgba(184,146,63,.15);}
+  .panel-head{
+    display:flex; align-items:baseline; justify-content:space-between; gap:8px;
+    margin-bottom:14px; border-bottom:1px solid var(--line); padding-bottom:10px;
+  }
+  .player-name{
+    font-family:'Cinzel', serif; font-weight:700; font-size:19px;
+    background:transparent; border:none; color:var(--bone); width:100%;
+  }
+  .turn-tag{
+    font-family:'Cinzel', serif; font-size:10px; letter-spacing:.1em;
+    color:var(--p-color); border:1px solid var(--p-color); padding:3px 8px; opacity:0;
+  }
+  .panel.active .turn-tag{opacity:1;}
+
+  .fsel,.fin{
+    width:100%; background:var(--iron-950); color:var(--bone);
+    border:1px solid var(--line); padding:9px 10px;
+    font-family:'EB Garamond', serif; font-size:15px; margin-bottom:8px;
+  }
+  .fsel{font-family:'Cinzel', serif; font-size:12px;}
+  .stat-block{margin-top:14px;}
+  .stat-label{
+    font-family:'Cinzel', serif; font-size:11px; letter-spacing:.12em;
+    color:var(--bone-dim); text-transform:uppercase; margin-bottom:8px;
+  }
+  .stat-row{display:flex; align-items:center; gap:14px;}
+  .big-btn{
+    width:40px; height:40px; border:1px solid var(--line); background:var(--iron-800);
+    color:var(--gold-bright); font-size:20px; cursor:pointer; font-family:'Cinzel', serif;
+  }
+  .stat-value{font-family:'Cinzel', serif; font-weight:900; font-size:32px; min-width:2.2ch; text-align:center;}
+  .take-turn{
+    width:100%; padding:11px; background:transparent; border:1px solid var(--p-color);
+    color:var(--p-color); font-family:'Cinzel', serif; font-size:12px;
+    letter-spacing:.1em; text-transform:uppercase; cursor:pointer; margin-top:14px;
+  }
+  .panel.active .take-turn{background:var(--p-color); color:var(--iron-950); font-weight:700;}
+
+  .divider{display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px;}
+  .aquila{width:34px; height:34px; color:var(--gold);}
+  .vs-word{font-family:'Cinzel', serif; font-size:12px; letter-spacing:.2em; color:var(--bone-dim);}
+
+  .remind{
+    border-left:3px solid var(--gold); background:rgba(0,0,0,.3);
+    padding:10px 12px; font-size:14px; line-height:1.45; color:var(--bone); margin-bottom:12px;
+  }
+  .remind b{font-family:'Cinzel', serif; font-size:11px; letter-spacing:.1em; color:var(--gold-bright); display:block; margin-bottom:3px;}
+
+  .notes{width:100%; max-width:980px; margin-top:18px;}
+  textarea{
+    width:100%; min-height:84px; resize:vertical; background:var(--iron-900);
+    border:1px solid var(--line); color:var(--bone); font-family:'EB Garamond', serif;
+    font-size:15px; padding:12px 14px;
+  }
+  footer{width:100%; max-width:980px; margin-top:20px; display:flex; flex-wrap:wrap; gap:12px; align-items:center;}
+  .reset-btn{
+    background:transparent; border:1px solid var(--p1); color:var(--p1);
+    font-family:'Cinzel', serif; font-size:12px; letter-spacing:.1em;
+    text-transform:uppercase; padding:10px 18px; cursor:pointer;
+  }
+  .save-hint{font-size:13px; color:var(--bone-dim); font-style:italic;}
+
+  /* ---------- Modals & Cards ---------- */
+  .modal-backdrop{
+    position:fixed; inset:0; background:rgba(0,0,0,.78); display:none;
+    align-items:center; justify-content:center; padding:14px; z-index:50;
+  }
+  .modal-backdrop.open{display:flex;}
+  .modal{
+    width:100%; max-width:740px; max-height:90vh; overflow-y:auto;
+    background:var(--iron-900); border:1px solid var(--gold); padding:20px;
+    box-shadow:0 20px 60px rgba(0,0,0,.75);
+  }
+  .modal-head{
+    display:flex; justify-content:space-between; align-items:center; gap:12px;
+    border-bottom:1px solid var(--line); padding-bottom:10px; margin-bottom:14px;
+  }
+  .modal-head h2{margin:0; font-family:'Cinzel', serif; font-size:17px; color:var(--gold-bright);}
+  .close-btn{
+    background:var(--iron-800); border:1px solid var(--line); color:var(--bone);
+    padding:6px 12px; cursor:pointer; font-family:'Cinzel', serif; font-size:12px;
+  }
+  .cand-btn{
+    width:100%; text-align:left; background:var(--iron-950); border:1px solid var(--line);
+    color:var(--bone); padding:12px 14px; margin-bottom:8px; cursor:pointer;
+  }
+  .cand-btn:hover{border-color:var(--gold-bright);}
+  .stats-grid{
+    display:grid; grid-template-columns:repeat(6,1fr); gap:6px; margin:12px 0;
+  }
+  .stat-box{background:var(--iron-950); border:1px solid var(--line); padding:8px; text-align:center;}
+  .stat-box small{display:block; color:var(--bone-dim); font-family:'Cinzel', serif; font-size:10px;}
+  .stat-box strong{font-family:'Cinzel', serif; font-size:17px; color:var(--gold-bright);}
+  .toast{
+    position:fixed; left:50%; bottom:18px; transform:translateX(-50%);
+    background:var(--iron-800); border:1px solid var(--gold-bright); color:var(--bone);
+    padding:10px 16px; font-size:14px; z-index:80; display:none; max-width:92vw; text-align:center;
+  }
+  .toast.show{display:block;}
+  .err-box{
+    border-left:3px solid #d14343; background:rgba(209,67,67,.12);
+    padding:10px 12px; color:#f2b6b6; font-size:14px; margin-bottom:12px; display:none;
+  }
+</style>
+</head>
+<body>
+
+  <div class="brand">
+    <h1>Tracker de <span>Batalla</span></h1>
+    <p>Warhammer 40,000 (11a ed.) — seguiment, càmera IA i fitxes</p>
+  </div>
+
+  <div class="controlbar">
+    <div class="chip">
+      <span class="label">Ronda</span>
+      <div class="stepper">
+        <button class="mini-btn" id="roundMinus">&minus;</button>
+        <span class="val" id="roundVal">1</span>
+        <button class="mini-btn" id="roundPlus">+</button>
+      </div>
+    </div>
+    <div class="chip phase-chip">
+      <div class="phase-list" id="phaseList"></div>
+    </div>
+  </div>
+
+  <div class="actions-row">
+    <button class="act-btn primary" id="nextBtn">Fase següent →</button>
+    <button class="act-btn" id="openScannerBtn">📷 Escanejar unitat (IA)</button>
+    <button class="act-btn" id="openCatalogBtn">📚 Catàleg unitats.json</button>
+    <button class="act-btn" id="openSheetBtn">🛡️ Fitxa activa</button>
+  </div>
+
+  <div class="notes" id="guide" style="margin-top:0"></div>
+
+  <div class="battlefield">
+    <section class="panel active" data-player="1" id="panel1"></section>
+    <div class="divider">
+      <svg class="aquila" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="4">
+        <path d="M50 12 L50 60 M50 12 L20 30 M50 12 L80 30 M20 30 L8 24 M80 30 L92 24 M50 60 L34 88 M50 60 L66 88 M50 60 L50 76" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="50" cy="12" r="5" fill="currentColor" stroke="none"/>
+      </svg>
+      <span class="vs-word">contra</span>
+    </div>
+    <section class="panel" data-player="2" id="panel2"></section>
+  </div>
+
+  <div class="notes">
+    <div class="stat-label">Notes de la partida</div>
+    <textarea id="notes" placeholder="Objectius secundaris, estratagemes usats, recordatoris..."></textarea>
+  </div>
+
+  <footer>
+    <button class="reset-btn" id="resetBtn">Reiniciar partida</button>
+    <span class="save-hint">Es desa automàticament en aquest dispositiu</span>
+  </footer>
+
+  <!-- Modal Escàner IA -->
+  <div class="modal-backdrop" id="scannerModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Escàner de miniatures (Gemini Vision)</h2>
+        <button class="close-btn" data-close="scannerModal">Tancar</button>
+      </div>
+      <div class="err-box" id="scanError"></div>
+      <label class="stat-label" for="apiKeyInput">Clau API de Gemini (es desa només en aquest mòbil)</label>
+      <input class="fin" id="apiKeyInput" type="password" placeholder="AIza... (opcional per a cerca manual)">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+        <button class="act-btn primary" id="pickPhotoBtn">📸 Fer / triar foto</button>
+        <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
+        <select class="fsel" id="modelSelect" style="margin:0">
+          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+          <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+        </select>
+      </div>
+      <img id="previewImg" alt="Previsualització" style="display:none;width:100%;max-height:240px;object-fit:contain;border:1px solid var(--line);margin-bottom:12px;">
+      <div id="candidatesBox"><p style="color:var(--bone-dim);font-style:italic;">Fes una foto d'una miniatura o tria una unitat del catàleg.</p></div>
+    </div>
+  </div>
+
+  <!-- Modal Fitxa d'Unitat -->
+  <div class="modal-backdrop" id="sheetModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="sheetTitle">Fitxa d'unitat</h2>
+        <button class="close-btn" data-close="sheetModal">Tancar</button>
+      </div>
+      <div id="sheetBody"></div>
+    </div>
+  </div>
+
+  <!-- Modal Catàleg JSON -->
+  <div class="modal-backdrop" id="catalogModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Base de dades local (unitats.json)</h2>
+        <button class="close-btn" data-close="catalogModal">Tancar</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+        <button class="act-btn" id="exportJsonBtn">Descarregar unitats.json</button>
+        <button class="act-btn" id="importJsonBtn">Importar .json</button>
+        <input type="file" id="importJsonInput" accept="application/json" hidden>
+        <button class="act-btn primary" id="saveJsonBtn">Guardar canvis</button>
+      </div>
+      <textarea id="jsonEditor" style="min-height:260px;font-family:monospace;font-size:13px;"></textarea>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  const STORAGE_KEY = "wh40k_11e_tracker_full_v1";
+  const KEY_STORAGE = "wh40k_gemini_api_key_v1";
+  const PHASES = ["Comandament","Moviment","Disparar","Càrrega","Lluita"];
+  const PG = {
+    "Comandament":["Guanyeu 1 PC.","Battle-shock a unitats a mitja força o menys.","Habilitats de Comandament i puntuació (ronda 2+)."],
+    "Moviment":["Moviment normal, Advance, Fall Back o Reserves.","Al final: Overwatch i Rapid Ingress rivals."],
+    "Disparar":["Resol atacs per unitat; comprova accions de missió.","Disparar treu Hidden."],
+    "Càrrega":["2D6 per declarar càrrega (≤12″). Èxit = Fights First."],
+    "Lluita":["Pile in (3″) → Lluita → Consolidate (3″)."]
+  };
+
+  const DEFAULT_UNITS = [
+    {
+      id:"intercessors", name:"Intercessor Squad", faction:"Space Marines", role:"Battleline",
+      stats:{M:"6\"",T:4,SV:"3+",W:2,LD:"6+",OC:2},
+      weapons:[{name:"Bolt rifle",type:"Assault, Heavy",rng:"24\"",a:"2",bs:"3+",s:"4",ap:"-1",d:"1"}],
+      abilities:[{phase:"Disparar",name:"Target Elimination",text:"+1 atacs amb bolt rifles si apunten al mateix objectiu."}]
+    },
+    {
+      id:"boyz", name:"Boyz", faction:"Orks", role:"Battleline",
+      stats:{M:"6\"",T:5,SV:"5+",W:1,LD:"7+",OC:2},
+      weapons:[{name:"Slugga",type:"Pistol",rng:"12\"",a:"1",bs:"5+",s:"4",ap:"0",d:"1"},{name:"Choppa",type:"Melee",rng:"Melee",a:"3",ws:"3+",s:"4",ap:"-1",d:"1"}],
+      abilities:[{phase:"Comandament",name:"Get Stuck In",text:"2 OC per model a l'abast d'objectius."}]
+    },
+    {
+      id:"termagants", name:"Termagants", faction:"Tyranids", role:"Battleline",
+      stats:{M:"6\"",T:3,SV:"5+",W:1,LD:"8+",OC:2},
+      weapons:[{name:"Fleshborer",type:"Assault, Pistol",rng:"18\"",a:"1",bs:"4+",s:"5",ap:"0",d:"1"}],
+      abilities:[{phase:"Moviment",name:"Skittering Horrors",text:"Moviment reactiu de D6\" si s'acosta un enemic."}]
+    }
+  ];
+
+  const defaultState = {
+    round:1, phase:"Comandament", activePlayer:1, end:false,
+    names:{1:"Jugador 1",2:"Jugador 2"},
+    cp:{1:1,2:1}, vp:{1:0,2:0},
+    fac:{1:"",2:""}, det:{1:"",2:""},
+    activeUnitId:DEFAULT_UNITS[0].id,
+    wounds:{},
+    notes:"",
+    units:DEFAULT_UNITS
+  };
+
+  function loadState(){
+    try{
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if(!raw) return structuredClone(defaultState);
+      const parsed = JSON.parse(raw);
+      return Object.assign(structuredClone(defaultState), parsed, {
+        units: Array.isArray(parsed.units) && parsed.units.length ? parsed.units : DEFAULT_UNITS
+      });
+    }catch(_){ return structuredClone(defaultState); }
+  }
+  let state = loadState();
+  function saveState(){ try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(_){} }
+
+  const $ = id => document.getElementById(id);
+  let lastCapturedBase64 = "";
+
+  function showToast(msg){
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(showToast._tm);
+    showToast._tm = setTimeout(()=>t.classList.remove("show"), 3600);
+  }
+  function openModal(id){ $(id).classList.add("open"); }
+  function closeModal(id){ $(id).classList.remove("open"); }
+
+  function buildPanels(){
+    $("phaseList").innerHTML = PHASES.map(ph =>
+      `<button class="phase-btn ${ph===state.phase?"active":""}" data-phase="${ph}">${ph}</button>`
+    ).join("");
+    [1,2].forEach(p=>{
+      $("panel"+p).innerHTML = `
+        <div class="panel-head">
+          <input class="player-name" id="name${p}" value="${state.names[p]||""}">
+          <span class="turn-tag">En joc</span>
+        </div>
+        <input class="fin" id="fac${p}" placeholder="Exèrcit (p. ex. Space Marines)" value="${state.fac[p]||""}">
+        <input class="fin" id="det${p}" placeholder="Destacament" value="${state.det[p]||""}">
+        <div class="stat-block">
+          <div class="stat-label">Punts de comandament</div>
+          <div class="stat-row">
+            <button class="big-btn" data-cp="${p}" data-d="-1">&minus;</button>
+            <span class="stat-value" id="cp${p}">${state.cp[p]}</span>
+            <button class="big-btn" data-cp="${p}" data-d="1">+</button>
+          </div>
+        </div>
+        <div class="stat-block">
+          <div class="stat-label">PV primaris</div>
+          <div class="stat-row">
+            <button class="big-btn" data-vp="${p}" data-d="-1">&minus;</button>
+            <span class="stat-value" id="vp${p}">${state.vp[p]}</span>
+            <button class="big-btn" data-vp="${p}" data-d="1">+</button>
+          </div>
+        </div>
+        <button class="take-turn" data-turn="${p}">És el seu torn</button>
+      `;
+    });
+  }
+
+  function render(){
+    $("roundVal").textContent = state.round;
+    $("notes").value = state.notes || "";
+    document.querySelectorAll(".phase-btn").forEach(b=>b.classList.toggle("active", b.dataset.phase===state.phase));
+    $("guide").innerHTML = state.end
+      ? `<div class="remind"><b>FI DE LA BATALLA</b>Puntua els objectius finals.</div>`
+      : `<div class="remind"><b>FASE: ${state.phase.toUpperCase()} (RONDA ${state.round})</b>${(PG[state.phase]||[]).map(x=>"• "+x).join("<br>")}</div>`;
+    [1,2].forEach(p=>{
+      $("cp"+p).textContent = state.cp[p];
+      $("vp"+p).textContent = state.vp[p];
+      $("panel"+p).classList.toggle("active", state.activePlayer===p);
+    });
+  }
+
+  function findUnit(idOrName){
+    const q = String(idOrName||"").toLowerCase().trim();
+    return state.units.find(u => u.id.toLowerCase()===q || u.name.toLowerCase()===q)
+      || state.units.find(u => u.name.toLowerCase().includes(q) || q.includes(u.name.toLowerCase()))
+      || null;
+  }
+
+  function renderSheet(unitId){
+    const unit = state.units.find(u=>u.id===unitId) || state.units[0];
+    if(!unit) return;
+    state.activeUnitId = unit.id;
+    saveState();
+    const maxW = Number(unit.stats?.W) || 1;
+    const curW = state.wounds[unit.id] ?? maxW;
+    $("sheetTitle").textContent = unit.name;
+    const weaponsHtml = (unit.weapons||[]).map(w =>
+      `<li><b>${w.name}</b> — ${w.rng} | A:${w.a} | F:${w.s} | AP:${w.ap} | D:${w.d} <i>(${w.type||""})</i></li>`
+    ).join("") || "<li>Sense armes registrades.</li>";
+    const abilitiesHtml = (unit.abilities||[]).map(a => {
+      const hot = a.phase === state.phase;
+      return `<div class="remind" style="border-left-color:${hot?"var(--gold-bright)":"var(--bone-dim)"}"><b>${a.phase} — ${a.name}</b>${a.text}</div>`;
+    }).join("") || "<p style='color:var(--bone-dim)'>Sense habilitats registrades.</p>";
+
+    $("sheetBody").innerHTML = `
+      <p style="color:var(--bone-dim);margin:0 0 8px;">${unit.faction||""} · ${unit.role||""}</p>
+      <div class="stats-grid">
+        <div class="stat-box"><small>M</small><strong>${unit.stats?.M||"-"}</strong></div>
+        <div class="stat-box"><small>T</small><strong>${unit.stats?.T||"-"}</strong></div>
+        <div class="stat-box"><small>SV</small><strong>${unit.stats?.SV||"-"}</strong></div>
+        <div class="stat-box"><small>W</small><strong>${unit.stats?.W||"-"}</strong></div>
+        <div class="stat-box"><small>LD</small><strong>${unit.stats?.LD||"-"}</strong></div>
+        <div class="stat-box"><small>OC</small><strong>${unit.stats?.OC||"-"}</strong></div>
+      </div>
+      <div class="stat-label">Ferides restants</div>
+      <div class="stat-row" style="margin-bottom:12px;">
+        <button class="big-btn" id="wMinus">&minus;</button>
+        <span class="stat-value" id="wVal">${curW}</span>
+        <button class="big-btn" id="wPlus">+</button>
+      </div>
+      <div class="stat-label">Armament</div>
+      <ul style="margin:0 0 12px;padding-left:18px;line-height:1.5;">${weaponsHtml}</ul>
+      <div class="stat-label">Habilitats (fase activa: ${state.phase})</div>
+      ${abilitiesHtml}
+    `;
+    $("wMinus").onclick = ()=>{ state.wounds[unit.id] = Math.max(0, (state.wounds[unit.id]??maxW)-1); saveState(); renderSheet(unit.id); };
+    $("wPlus").onclick = ()=>{ state.wounds[unit.id] = (state.wounds[unit.id]??maxW)+1; saveState(); renderSheet(unit.id); };
+    openModal("sheetModal");
+  }
+
+  function renderScanCandidates(list){
+    const box = $("candidatesBox");
+    const manualHtml = `<div class="stat-label" style="margin-top:12px;">Selecció manual del catàleg</div>` +
+      state.units.map(u=>`<button class="cand-btn" data-open-unit="${u.id}"><b>${u.name}</b> <span style="color:var(--bone-dim)">(${u.faction})</span></button>`).join("");
+    if(!list || !list.length){
+      box.innerHTML = manualHtml;
+      return;
+    }
+    box.innerHTML = `<div class="stat-label">Candidats detectats</div>` + list.map(c => `
+      <button class="cand-btn" data-open-unit="${c.unit.id}">
+        <div style="display:flex;justify-content:space-between;"><b>${c.unit.name}</b><span>${c.confidence}%</span></div>
+        <small style="color:var(--bone-dim);">${c.reason}</small>
+      </button>
+    `).join("") + manualHtml;
+  }
+
+  async function identifyUnitWithAI(base64Jpeg){
+    const key = ($("apiKeyInput").value || "").trim();
+    if(!key) throw new Error("Falta la clau API de Gemini.");
+    const model = $("modelSelect").value || "gemini-2.5-flash";
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+    const catalogSummary = state.units.map(u=>({id:u.id,name:u.name,faction:u.faction}));
     const prompt = [
       "Identifica aquesta miniatura de Warhammer 40,000 (11a edició).",
-      "Si no n'estàs segur, prioritzar semblança visual (silueta, armadura, armes) abans d'inventar.",
-      "Prioritza aquestes unitats si hi coincideixen: " + JSON.stringify(catalogSummary),
-      "Respon ÚNICAMENT amb un JSON vàlid (sense markdown) amb l'estructura:",
-      '{"candidates":[{"name":"...","confidence":0-100,"reason":"arma o detall clau"}]}'
+      "Prioritza la semblança visual (silueta, armadura, armes) abans d'inventar.",
+      "Catàleg local: " + JSON.stringify(catalogSummary),
+      'Respon ÚNICAMENT amb JSON: {"candidates":[{"name":"...","confidence":0-100,"reason":"..."}]}'
     ].join("\n");
 
-    const response = await fetch(apiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{
-          role: "user",
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: "image/jpeg", data: base64Jpeg } }
-          ]
-        }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: "application/json"
-        }
+    const res = await fetch(url, {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        contents:[{role:"user",parts:[{text:prompt},{inline_data:{mime_type:"image/jpeg",data:base64Jpeg}}]}],
+        generationConfig:{temperature:0.2,responseMimeType:"application/json"}
       })
     });
-
-    if(!response.ok){
-      const errText = await response.text().catch(()=>"");
-      throw new Error(`HTTP ${response.status} ${errText.slice(0,120)}`);
+    if(!res.ok){
+      const txt = await res.text().catch(()=>"");
+      throw new Error(`HTTP ${res.status}: ${txt.slice(0,140)}`);
     }
-
-    const data = await response.json();
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    const parsed = JSON.parse(rawText);
-    const list = Array.isArray(parsed.candidates) ? parsed.candidates : [];
-
-    return list.slice(0, 3).map(item => {
-      const match = findBestCatalogUnit(item.name || "");
+    const data = await res.json();
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+    const parsed = JSON.parse(raw);
+    const items = Array.isArray(parsed.candidates) ? parsed.candidates : [];
+    return items.slice(0,3).map(it=>{
+      const match = findUnit(it.name);
       return {
         unit: match || {
-          id: "ai-" + slug(item.name || "unitat"),
-          name: item.name || "Unitat desconeguda",
-          faction: "Warhammer 40k",
-          role: item.reason || "Detectada per IA",
-          stats: { M:"6\"", T:4, SV:"3+", W:2, LD:"6+", OC:1 },
-          weapons: [],
-          abilities: []
+          id:"ai-"+Date.now()+"-"+Math.random().toString(36).slice(2,6),
+          name:it.name||"Unitat detectada",
+          faction:"Warhammer 40k",
+          role:it.reason||"IA",
+          stats:{M:"6\"",T:4,SV:"3+",W:2,LD:"6+",OC:1},
+          weapons:[], abilities:[]
         },
-        confidence: Number(item.confidence) || 70,
-        reason: item.reason || "Coincidència visual"
+        confidence:Number(it.confidence)||70,
+        reason:it.reason||"Coincidència visual"
       };
     });
   }
-<!-- ... existing code ... -->
+
+  buildPanels();
+  render();
+
+  // API Key local
+  $("apiKeyInput").value = localStorage.getItem(KEY_STORAGE) || "";
+  $("apiKeyInput").addEventListener("input", e=>localStorage.setItem(KEY_STORAGE, e.target.value.trim()));
+
+  // Controls principals
+  $("roundMinus").onclick = ()=>{ state.round = Math.max(1, state.round-1); state.end=false; saveState(); render(); };
+  $("roundPlus").onclick = ()=>{ state.round = Math.min(5, state.round+1); state.end=false; saveState(); render(); };
+  $("phaseList").onclick = e=>{ const b = e.target.closest(".phase-btn"); if(!b) return; state.phase=b.dataset.phase; state.end=false; saveState(); render(); };
+  $("nextBtn").onclick = ()=>{
+    const i = PHASES.indexOf(state.phase);
+    if(i < PHASES.length-1) state.phase = PHASES[i+1];
+    else if(state.activePlayer===2 && state.round>=5) state.end = true;
+    else{
+      state.activePlayer = state.activePlayer===1 ? 2 : 1;
+      if(state.activePlayer===1) state.round += 1;
+      state.phase = PHASES[0];
+      state.cp[1] += 1; state.cp[2] += 1;
+    }
+    saveState(); render();
+  };
+
+  document.addEventListener("click", e=>{
+    const closeId = e.target.dataset?.close;
+    if(closeId) closeModal(closeId);
+    const uid = e.target.closest("[data-open-unit]")?.dataset?.openUnit;
+    if(uid){ closeModal("scannerModal"); renderSheet(uid); }
+    const cpBtn = e.target.closest("[data-cp]");
+    if(cpBtn){ const p=+cpBtn.dataset.cp; state.cp[p]=Math.max(0,state.cp[p]+ +cpBtn.dataset.d); saveState(); render(); }
+    const vpBtn = e.target.closest("[data-vp]");
+    if(vpBtn){ const p=+vpBtn.dataset.vp; state.vp[p]=Math.max(0,state.vp[p]+ +vpBtn.dataset.d); saveState(); render(); }
+    const turnBtn = e.target.closest("[data-turn]");
+    if(turnBtn){ state.activePlayer=+turnBtn.dataset.turn; state.end=false; saveState(); render(); }
+  });
+
+  [1,2].forEach(p=>{
+    $("name"+p).addEventListener("input", e=>{ state.names[p]=e.target.value; saveState(); });
+    $("fac"+p).addEventListener("input", e=>{ state.fac[p]=e.target.value; saveState(); });
+    $("det"+p).addEventListener("input", e=>{ state.det[p]=e.target.value; saveState(); });
+  });
+  $("notes").addEventListener("input", e=>{ state.notes=e.target.value; saveState(); });
+  $("resetBtn").onclick = ()=>{ state = structuredClone(defaultState); saveState(); buildPanels(); render(); showToast("Partida reiniciada."); };
+
+  // Modals
+  $("openSheetBtn").onclick = ()=>renderSheet(state.activeUnitId);
+  $("openScannerBtn").onclick = ()=>{ $("scanError").style.display="none"; renderScanCandidates([]); openModal("scannerModal"); };
+  $("openCatalogBtn").onclick = ()=>{ $("jsonEditor").value = JSON.stringify(state.units, null, 2); openModal("catalogModal"); };
+
+  $("pickPhotoBtn").onclick = ()=>$("photoInput").click();
+  $("photoInput").onchange = e=>{
+    const file = e.target.files?.[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = ev=>{
+      const img = new Image();
+      img.onload = async ()=>{
+        const maxDim = 1280;
+        let w = img.width, h = img.height;
+        if(w>maxDim || h>maxDim){
+          if(w>h){ h=Math.round(h*maxDim/w); w=maxDim; }
+          else{ w=Math.round(w*maxDim/h); h=maxDim; }
+        }
+        const c = document.createElement("canvas");
+        c.width=w; c.height=h;
+        c.getContext("2d").drawImage(img,0,0,w,h);
+        const dataUrl = c.toDataURL("image/jpeg",0.88);
+        $("previewImg").src = dataUrl;
+        $("previewImg").style.display = "block";
+        lastCapturedBase64 = dataUrl.split(",")[1];
+        $("scanError").style.display = "none";
+        $("candidatesBox").innerHTML = "<p style='color:var(--gold-bright)'>Analitzant miniatura amb Gemini...</p>";
+        try{
+          const cands = await identifyUnitWithAI(lastCapturedBase64);
+          renderScanCandidates(cands);
+        }catch(err){
+          $("scanError").textContent = "Error d'IA: " + (err?.message || "no s'ha pogut analitzar");
+          $("scanError").style.display = "block";
+          renderScanCandidates([]);
+          showToast("Error en l'anàlisi d'IA");
+        }
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  $("saveJsonBtn").onclick = ()=>{
+    try{
+      const arr = JSON.parse($("jsonEditor").value);
+      if(!Array.isArray(arr)) throw new Error("Ha de ser un array JSON.");
+      state.units = arr;
+      saveState();
+      showToast("Catàleg guardat.");
+    }catch(err){
+      showToast("JSON no vàlid: " + err.message);
+    }
+  };
+  $("exportJsonBtn").onclick = ()=>{
+    const blob = new Blob([JSON.stringify(state.units, null, 2)], {type:"application/json"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "unitats.json";
+    a.click();
+  };
+  $("importJsonBtn").onclick = ()=>$("importJsonInput").click();
+  $("importJsonInput").onchange = async e=>{
+    const f = e.target.files?.[0]; if(!f) return;
+    try{
+      const arr = JSON.parse(await f.text());
+      if(!Array.isArray(arr)) throw new Error("Ha de ser un array JSON.");
+      state.units = arr;
+      $("jsonEditor").value = JSON.stringify(state.units, null, 2);
+      saveState();
+      showToast("unitats.json importat.");
+    }catch(err){ showToast("Error important: " + err.message); }
+  };
+})();
+</script>
+</body>
+</html>
