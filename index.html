@@ -1,0 +1,82 @@
+<!-- ... existing code ... -->
+    // Redueix la mida de la imatge abans d'enviar-la a l'API per estalviar dades i latència
+    const img = new Image();
+    img.onload = async () => {
+      const maxDim = 1280;
+      let w = img.width, h = img.height;
+      if(w > maxDim || h > maxDim){
+        if(w > h){ h = Math.round(h * maxDim / w); w = maxDim; }
+        else{ w = Math.round(w * maxDim / h); h = maxDim; }
+      }
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      const base64Data = c.toDataURL("image/jpeg", 0.88).split(",")[1];
+      lastCapturedBase64 = base64Data;
+
+      try{
+        const candidates = await identifyUnitWithAI(base64Data);
+        renderScanCandidates(candidates);
+      }catch(err){
+        console.error("Error escàner IA:", err);
+        showToast("Error d'IA: " + (err && err.message ? err.message : "no s'ha pogut analitzar"));
+        // Mostra el llistat manual sense fer veure que l'IA ha encertat
+        renderScanCandidates([]);
+      }
+    };
+<!-- ... existing code ... -->
+    const prompt = [
+      "Identifica aquesta miniatura de Warhammer 40,000 (11a edició).",
+      "Si no n'estàs segur, prioritzar semblança visual (silueta, armadura, armes) abans d'inventar.",
+      "Prioritza aquestes unitats si hi coincideixen: " + JSON.stringify(catalogSummary),
+      "Respon ÚNICAMENT amb un JSON vàlid (sense markdown) amb l'estructura:",
+      '{"candidates":[{"name":"...","confidence":0-100,"reason":"arma o detall clau"}]}'
+    ].join("\n");
+
+    const response = await fetch(apiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{
+          role: "user",
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: "image/jpeg", data: base64Jpeg } }
+          ]
+        }],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: "application/json"
+        }
+      })
+    });
+
+    if(!response.ok){
+      const errText = await response.text().catch(()=>"");
+      throw new Error(`HTTP ${response.status} ${errText.slice(0,120)}`);
+    }
+
+    const data = await response.json();
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const parsed = JSON.parse(rawText);
+    const list = Array.isArray(parsed.candidates) ? parsed.candidates : [];
+
+    return list.slice(0, 3).map(item => {
+      const match = findBestCatalogUnit(item.name || "");
+      return {
+        unit: match || {
+          id: "ai-" + slug(item.name || "unitat"),
+          name: item.name || "Unitat desconeguda",
+          faction: "Warhammer 40k",
+          role: item.reason || "Detectada per IA",
+          stats: { M:"6\"", T:4, SV:"3+", W:2, LD:"6+", OC:1 },
+          weapons: [],
+          abilities: []
+        },
+        confidence: Number(item.confidence) || 70,
+        reason: item.reason || "Coincidència visual"
+      };
+    });
+  }
+<!-- ... existing code ... -->
