@@ -247,6 +247,7 @@
     <button class="act-btn" id="openScannerBtn">📷 Escanejar unitat (IA)</button>
     <button class="act-btn" id="openCatalogBtn">📚 Catàleg unitats.json</button>
     <button class="act-btn" id="openSheetBtn">🛡️ Fitxa activa</button>
+    <button class="act-btn" id="openSyncBtn">🔄 Sync partida</button>
   </div>
 
   <div class="notes" id="guide" style="margin-top:0"></div>
@@ -324,12 +325,38 @@
     </div>
   </div>
 
+  <!-- Modal Sincronització en directe -->
+  <div class="modal-backdrop" id="syncModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Sincronització de partida (PC ↔ Mòbil)</h2>
+        <button class="close-btn" data-close="syncModal">Tancar</button>
+      </div>
+      <p style="color:var(--bone-dim);margin:0 0 10px;">
+        Enganxa la URL base d’una Firebase Realtime Database (p. ex. <code>https://el-teu-projecte-default-rtdb.firebaseio.com</code>) i el mateix codi de sala al PC i al mòbil.
+      </p>
+      <label class="stat-label" for="syncUrlInput">URL Firebase RTDB</label>
+      <input class="fin" id="syncUrlInput" placeholder="https://...-default-rtdb.firebaseio.com">
+      <label class="stat-label" for="syncRoomInput">Codi de partida</label>
+      <input class="fin" id="syncRoomInput" placeholder="partida-01">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+        <button class="act-btn primary" id="syncPushBtn">⬆ Pujar estat actual</button>
+        <button class="act-btn" id="syncPullBtn">⬇ Baixar estat ara</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:12px;">
+        <button class="act-btn" id="syncAutoBtn">Activar auto-sync (3s)</button>
+        <span id="syncStatus" class="save-hint">Desactivat</span>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script>
 (function(){
   const STORAGE_KEY = "wh40k_11e_tracker_full_v1";
   const KEY_STORAGE = "wh40k_gemini_api_key_v1";
+  const SYNC_STORAGE = "wh40k_sync_cfg_v1";
   const PHASES = ["Comandament","Moviment","Disparar","Càrrega","Lluita"];
   const PG = {
     "Comandament":["Guanyeu 1 PC.","Battle-shock a unitats a mitja força o menys.","Habilitats de Comandament i puntuació (ronda 2+)."],
@@ -382,17 +409,80 @@
     }catch(_){ return structuredClone(defaultState); }
   }
   let state = loadState();
-  function saveState(){ try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(_){} }
+  function saveState(){
+    try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(_){}
+    scheduleCloudPush();
+  }
 
   const $ = id => document.getElementById(id);
   let lastCapturedBase64 = "";
+  let syncTimer = null;
+  let pushDebounce = null;
+  let lastCloudRev = "";
 
-  function showToast(msg){
-    const t = $("toast");
-    t.textContent = msg;
-    t.classList.add("show");
-    clearTimeout(showToast._tm);
-    showToast._tm = setTimeout(()=>t.classList.remove("show"), 3600);
+  function loadSyncCfg(){
+    try{ return Object.assign({url:"",room:"partida-01",auto:false}, JSON.parse(localStorage.getItem(SYNC_STORAGE)||"{}")); }
+    catch(_){ return {url:"",room:"partida-01",auto:false}; }
+  }
+  let syncCfg = loadSyncCfg();
+  function saveSyncCfg(){ try{ localStorage.setItem(SYNC_STORAGE, JSON.stringify(syncCfg)); }catch(_){} }
+
+  function roomEndpoint(){
+    const base = (syncCfg.url || "").trim().replace(/\/+$/,"");
+    const room = encodeURIComponent((syncCfg.room || "partida-01").trim() || "partida-01");
+    return base ? `${base}/rooms/${room}.json` : "";
+  }
+
+  async function pushToCloud(silent=false){
+    const ep = roomEndpoint(); if(!ep) return;
+    const payload = { rev: Date.now(), state };
+    try{
+      const res = await fetch(ep, { method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload) });
+      if(!res.ok) throw new Error(`HTTP ${res.status}`);
+      lastCloudRev = String(payload.rev);
+      if($("syncStatus")) $("syncStatus").textContent = "Sincronitzat · " + new Date().toLocaleTimeString();
+      if(!silent) showToast("Partida pujada al núvol.");
+    }catch(err){
+      if($("syncStatus")) $("syncStatus").textContent = "Error sync: " + err.message;
+      if(!silent) showToast("Error en pujar la partida.");
+    }
+  }
+
+  async function pullFromCloud(silent=false){
+    const ep = roomEndpoint(); if(!ep) return;
+    try{
+      const res = await fetch(ep, { cache:"no-store" });
+      if(!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if(data && data.state && String(data.rev||"") !== lastCloudRev){
+        lastCloudRev = String(data.rev||"");
+        state = Object.assign(structuredClone(defaultState), data.state, {
+          units: Array.isArray(data.state.units) && data.state.units.length ? data.state.units : state.units
+        });
+        try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(_){}
+        buildPanels(); render();
+        if($("syncStatus")) $("syncStatus").textContent = "Rebut · " + new Date().toLocaleTimeString();
+        if(!silent) showToast("Estat actualitzat des del núvol.");
+      }
+    }catch(err){
+      if($("syncStatus")) $("syncStatus").textContent = "Error lectura: " + err.message;
+      if(!silent) showToast("No s'ha pogut descarregar la partida.");
+    }
+  }
+
+  function scheduleCloudPush(){
+    if(!syncCfg.auto || !roomEndpoint()) return;
+    clearTimeout(pushDebounce);
+    pushDebounce = setTimeout(()=>pushToCloud(true), 450);
+  }
+
+  function applyAutoSync(){
+    clearInterval(syncTimer); syncTimer = null;
+    if($("syncAutoBtn")) $("syncAutoBtn").textContent = syncCfg.auto ? "Aturar auto-sync" : "Activar auto-sync (3s)";
+    if(syncCfg.auto && roomEndpoint()){
+      pullFromCloud(true);
+      syncTimer = setInterval(()=>pullFromCloud(true), 3000);
+    }
   }
   function openModal(id){ $(id).classList.add("open"); }
   function closeModal(id){ $(id).classList.remove("open"); }
@@ -604,6 +694,18 @@
   $("openSheetBtn").onclick = ()=>renderSheet(state.activeUnitId);
   $("openScannerBtn").onclick = ()=>{ $("scanError").style.display="none"; renderScanCandidates([]); openModal("scannerModal"); };
   $("openCatalogBtn").onclick = ()=>{ $("jsonEditor").value = JSON.stringify(state.units, null, 2); openModal("catalogModal"); };
+  $("openSyncBtn").onclick = ()=>{
+    $("syncUrlInput").value = syncCfg.url || "";
+    $("syncRoomInput").value = syncCfg.room || "partida-01";
+    applyAutoSync();
+    openModal("syncModal");
+  };
+  $("syncUrlInput").addEventListener("input", e=>{ syncCfg.url = e.target.value.trim(); saveSyncCfg(); });
+  $("syncRoomInput").addEventListener("input", e=>{ syncCfg.room = e.target.value.trim() || "partida-01"; saveSyncCfg(); });
+  $("syncPushBtn").onclick = ()=>pushToCloud(false);
+  $("syncPullBtn").onclick = ()=>pullFromCloud(false);
+  $("syncAutoBtn").onclick = ()=>{ syncCfg.auto = !syncCfg.auto; saveSyncCfg(); applyAutoSync(); };
+  applyAutoSync();
 
   $("pickPhotoBtn").onclick = ()=>$("photoInput").click();
   $("photoInput").onchange = e=>{
