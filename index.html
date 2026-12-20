@@ -602,180 +602,297 @@
   async function identifyUnitWithAI(base64Jpeg){
     const key = ($("apiKeyInput").value || "").trim();
     if(!key) throw new Error("Falta la clau API de Gemini.");
+    if(key.startsWith("AQ.")){
+      throw new Error("Aquesta clau comença per AQ. (sembla un token/credencial no estàndard). Cal una API key de Google AI Studio que comenci per AIza...");
+    }
     const model = $("modelSelect").value || "gemini-2.5-flash";
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
-    const catalogSummary = state.units.map(u=>({id:u.id,name:u.name,faction:u.faction}));
-    const prompt = [
-      "Identifica aquesta miniatura de Warhammer 40,000 (11a edició).",
-      "Prioritza la semblança visual (silueta, armadura, armes) abans d'inventar.",
-      "Catàleg local: " + JSON.stringify(catalogSummary),
-      'Respon ÚNICAMENT amb JSON: {"candidates":[{"name":"...","confidence":0-100,"reason":"..."}]}'
-    ].join("\n");
+    const catalogSummary = state.units.map(u => ({ id: u.id, name: u.name, faction: u.faction, role: u.role }));
+    const body = {
+      contents: [{
+        parts: [
+          {
+            text: `Identifica quina unitat de Warhammer 40,000 apareix a la imatge. Prioritza aquest catàleg local: ${JSON.stringify(catalogSummary)}. Respon ÚNICAMENT amb un JSON vàlid amb la forma {"candidates":[{"id":"...","name":"...","confidence":85,"reason":"..."}]} (màxim 3 candidats).`
+          },
+          {
+            inline_data: {
+              mime_type: "image/jpeg",
+              data: base64Jpeg
+            }
+          }
+        ]
+      }],
+      generationConfig: { responseMimeType: "application/json" }
+    };
 
     const res = await fetch(url, {
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({
-        contents:[{role:"user",parts:[{text:prompt},{inline_data:{mime_type:"image/jpeg",data:base64Jpeg}}]}],
-        generationConfig:{temperature:0.2,responseMimeType:"application/json"}
-      })
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
     });
+    const data = await res.json().catch(()=>({}));
     if(!res.ok){
-      const txt = await res.text().catch(()=>"");
-      throw new Error(`HTTP ${res.status}: ${txt.slice(0,140)}`);
+      const msg = data?.error?.message || `HTTP ${res.status}`;
+      throw new Error(`Error Gemini API: ${msg}`);
     }
-    const data = await res.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-    const parsed = JSON.parse(raw);
-    const items = Array.isArray(parsed.candidates) ? parsed.candidates : [];
-    return items.slice(0,3).map(it=>{
-      const match = findUnit(it.name);
+
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+    let parsed = {};
+    try{
+      const cleaned = rawText.replace(/^```json\s*/i,"").replace(/```$/i,"").trim();
+      parsed = JSON.parse(cleaned);
+    }catch(_){
+      throw new Error("La IA no ha retornat un JSON vàlid.");
+    }
+
+    const candidates = Array.isArray(parsed.candidates) ? parsed.candidates : [];
+    return candidates.slice(0, 3).map(c => {
+      const unit = findUnit(c.id || c.name) || {
+        id: "custom_" + Date.now(),
+        name: c.name || "Unitat desconeguda",
+        faction: "Desconeguda",
+        role: "Detectada per IA",
+        stats: { M:"6\"", T:4, SV:"3+", W:2, LD:"6+", OC:1 },
+        weapons: [],
+        abilities: []
+      };
       return {
-        unit: match || {
-          id:"ai-"+Date.now()+"-"+Math.random().toString(36).slice(2,6),
-          name:it.name||"Unitat detectada",
-          faction:"Warhammer 40k",
-          role:it.reason||"IA",
-          stats:{M:"6\"",T:4,SV:"3+",W:2,LD:"6+",OC:1},
-          weapons:[], abilities:[]
-        },
-        confidence:Number(it.confidence)||70,
-        reason:it.reason||"Coincidència visual"
+        unit,
+        confidence: Math.min(100, Math.max(0, Number(c.confidence) || 50)),
+        reason: c.reason || "Coincidència visual estimada."
       };
     });
   }
 
-  buildPanels();
-  render();
+  function compressImageToBase64(file, maxSize = 1280, quality = 0.88){
+    return new Promise((resolve, reject)=>{
+      const reader = new FileReader();
+      reader.onerror = ()=>reject(new Error("No s'ha pogut llegir la imatge."));
+      reader.onload = ()=>{
+        const img = new Image();
+        img.onerror = ()=>reject(new Error("Format d'imatge no vàlid."));
+        img.onload = ()=>{
+          let { width, height } = img;
+          if(width > maxSize || height > maxSize){
+            if(width >= height){
+              height = Math.round((height * maxSize) / width);
+              width = maxSize;
+            }else{
+              width = Math.round((width * maxSize) / height);
+              height = maxSize;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL("image/jpeg", quality);
+          resolve(dataUrl);
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
 
-  // API Key local
-  $("apiKeyInput").value = localStorage.getItem(KEY_STORAGE) || "";
-  $("apiKeyInput").addEventListener("input", e=>localStorage.setItem(KEY_STORAGE, e.target.value.trim()));
+  let toastTimer = null;
+  function showToast(msg){
+    const el = $("toast");
+    if(!el) return;
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(()=>el.classList.remove("show"), 2600);
+  }
 
-  // Controls principals
-  $("roundMinus").onclick = ()=>{ state.round = Math.max(1, state.round-1); state.end=false; saveState(); render(); };
-  $("roundPlus").onclick = ()=>{ state.round = Math.min(5, state.round+1); state.end=false; saveState(); render(); };
-  $("phaseList").onclick = e=>{ const b = e.target.closest(".phase-btn"); if(!b) return; state.phase=b.dataset.phase; state.end=false; saveState(); render(); };
-  $("nextBtn").onclick = ()=>{
-    const i = PHASES.indexOf(state.phase);
-    if(i < PHASES.length-1) state.phase = PHASES[i+1];
-    else if(state.activePlayer===2 && state.round>=5) state.end = true;
-    else{
-      state.activePlayer = state.activePlayer===1 ? 2 : 1;
-      if(state.activePlayer===1) state.round += 1;
-      state.phase = PHASES[0];
-      state.cp[1] += 1; state.cp[2] += 1;
-    }
-    saveState(); render();
-  };
+  function showScanError(msg){
+    const box = $("scanError");
+    if(!box) return;
+    if(!msg){ box.style.display = "none"; box.textContent = ""; return; }
+    box.style.display = "block";
+    box.textContent = msg;
+  }
 
-  document.addEventListener("click", e=>{
-    const closeId = e.target.dataset?.close;
-    if(closeId) closeModal(closeId);
-    const uid = e.target.closest("[data-open-unit]")?.dataset?.openUnit;
-    if(uid){ closeModal("scannerModal"); renderSheet(uid); }
-    const cpBtn = e.target.closest("[data-cp]");
-    if(cpBtn){ const p=+cpBtn.dataset.cp; state.cp[p]=Math.max(0,state.cp[p]+ +cpBtn.dataset.d); saveState(); render(); }
-    const vpBtn = e.target.closest("[data-vp]");
-    if(vpBtn){ const p=+vpBtn.dataset.vp; state.vp[p]=Math.max(0,state.vp[p]+ +vpBtn.dataset.d); saveState(); render(); }
-    const turnBtn = e.target.closest("[data-turn]");
-    if(turnBtn){ state.activePlayer=+turnBtn.dataset.turn; state.end=false; saveState(); render(); }
-  });
+  function bindEvents(){
+    $("roundMinus").onclick = ()=>{ state.round = Math.max(1, state.round - 1); saveState(); render(); };
+    $("roundPlus").onclick = ()=>{ state.round = Math.min(5, state.round + 1); saveState(); render(); };
 
-  [1,2].forEach(p=>{
-    $("name"+p).addEventListener("input", e=>{ state.names[p]=e.target.value; saveState(); });
-    $("fac"+p).addEventListener("input", e=>{ state.fac[p]=e.target.value; saveState(); });
-    $("det"+p).addEventListener("input", e=>{ state.det[p]=e.target.value; saveState(); });
-  });
-  $("notes").addEventListener("input", e=>{ state.notes=e.target.value; saveState(); });
-  $("resetBtn").onclick = ()=>{ state = structuredClone(defaultState); saveState(); buildPanels(); render(); showToast("Partida reiniciada."); };
+    $("phaseList").addEventListener("click", e=>{
+      const btn = e.target.closest(".phase-btn");
+      if(!btn) return;
+      state.end = false;
+      state.phase = btn.dataset.phase;
+      saveState();
+      render();
+    });
 
-  // Modals
-  $("openSheetBtn").onclick = ()=>renderSheet(state.activeUnitId);
-  $("openScannerBtn").onclick = ()=>{ $("scanError").style.display="none"; renderScanCandidates([]); openModal("scannerModal"); };
-  $("openCatalogBtn").onclick = ()=>{ $("jsonEditor").value = JSON.stringify(state.units, null, 2); openModal("catalogModal"); };
-  $("openSyncBtn").onclick = ()=>{
-    $("syncUrlInput").value = syncCfg.url || "";
-    $("syncRoomInput").value = syncCfg.room || "partida-01";
-    applyAutoSync();
-    openModal("syncModal");
-  };
-  $("syncUrlInput").addEventListener("input", e=>{ syncCfg.url = e.target.value.trim(); saveSyncCfg(); });
-  $("syncRoomInput").addEventListener("input", e=>{ syncCfg.room = e.target.value.trim() || "partida-01"; saveSyncCfg(); });
-  $("syncPushBtn").onclick = ()=>pushToCloud(false);
-  $("syncPullBtn").onclick = ()=>pullFromCloud(false);
-  $("syncAutoBtn").onclick = ()=>{ syncCfg.auto = !syncCfg.auto; saveSyncCfg(); applyAutoSync(); };
-  applyAutoSync();
-
-  $("pickPhotoBtn").onclick = ()=>$("photoInput").click();
-  $("photoInput").onchange = e=>{
-    const file = e.target.files?.[0];
-    if(!file) return;
-    const reader = new FileReader();
-    reader.onload = ev=>{
-      const img = new Image();
-      img.onload = async ()=>{
-        const maxDim = 1280;
-        let w = img.width, h = img.height;
-        if(w>maxDim || h>maxDim){
-          if(w>h){ h=Math.round(h*maxDim/w); w=maxDim; }
-          else{ w=Math.round(w*maxDim/h); h=maxDim; }
+    $("nextBtn").onclick = ()=>{
+      const idx = PHASES.indexOf(state.phase);
+      if(idx < PHASES.length - 1){
+        state.phase = PHASES[idx + 1];
+      }else if(state.activePlayer === 2 && state.round >= 5){
+        state.end = true;
+      }else{
+        if(state.activePlayer === 1){
+          state.activePlayer = 2;
+        }else{
+          state.activePlayer = 1;
+          state.round += 1;
         }
-        const c = document.createElement("canvas");
-        c.width=w; c.height=h;
-        c.getContext("2d").drawImage(img,0,0,w,h);
-        const dataUrl = c.toDataURL("image/jpeg",0.88);
-        $("previewImg").src = dataUrl;
-        $("previewImg").style.display = "block";
-        lastCapturedBase64 = dataUrl.split(",")[1];
-        $("scanError").style.display = "none";
-        $("candidatesBox").innerHTML = "<p style='color:var(--gold-bright)'>Analitzant miniatura amb Gemini...</p>";
+        state.phase = PHASES[0];
+        state.cp[1] += 1;
+        state.cp[2] += 1;
+      }
+      saveState();
+      render();
+    };
+
+    document.addEventListener("click", e=>{
+      const closeBtn = e.target.closest("[data-close]");
+      if(closeBtn){ closeModal(closeBtn.dataset.close); return; }
+
+      const unitBtn = e.target.closest("[data-open-unit]");
+      if(unitBtn){ closeModal("scannerModal"); renderSheet(unitBtn.dataset.openUnit); return; }
+
+      const cpBtn = e.target.closest("[data-cp]");
+      if(cpBtn){
+        const p = Number(cpBtn.dataset.cp);
+        state.cp[p] = Math.max(0, state.cp[p] + Number(cpBtn.dataset.d));
+        saveState(); render(); return;
+      }
+
+      const vpBtn = e.target.closest("[data-vp]");
+      if(vpBtn){
+        const p = Number(vpBtn.dataset.vp);
+        state.vp[p] = Math.max(0, state.vp[p] + Number(vpBtn.dataset.d));
+        saveState(); render(); return;
+      }
+
+      const turnBtn = e.target.closest("[data-turn]");
+      if(turnBtn){
+        state.activePlayer = Number(turnBtn.dataset.turn);
+        state.end = false;
+        saveState(); render(); return;
+      }
+    });
+
+    [1,2].forEach(p=>{
+      $("name"+p).addEventListener("input", e=>{ state.names[p] = e.target.value; saveState(); });
+      $("fac"+p).addEventListener("input", e=>{ state.fac[p] = e.target.value; saveState(); });
+      $("det"+p).addEventListener("input", e=>{ state.det[p] = e.target.value; saveState(); });
+    });
+
+    $("notes").addEventListener("input", e=>{ state.notes = e.target.value; saveState(); });
+
+    $("resetBtn").onclick = ()=>{
+      state = structuredClone(defaultState);
+      state.units = loadState().units;
+      saveState();
+      buildPanels();
+      render();
+      showToast("Partida reiniciada.");
+    };
+
+    // Scanner modal
+    $("openScannerBtn").onclick = ()=>{
+      showScanError("");
+      $("apiKeyInput").value = localStorage.getItem(KEY_STORAGE) || "";
+      renderScanCandidates([]);
+      openModal("scannerModal");
+    };
+    $("apiKeyInput").addEventListener("input", e=>{
+      try{ localStorage.setItem(KEY_STORAGE, e.target.value.trim()); }catch(_){}
+    });
+    $("pickPhotoBtn").onclick = ()=> $("photoInput").click();
+    $("photoInput").addEventListener("change", async e=>{
+      const file = e.target.files?.[0];
+      if(!file) return;
+      showScanError("");
+      try{
+        const dataUrl = await compressImageToBase64(file, 1280, 0.88);
+        const img = $("previewImg");
+        img.src = dataUrl;
+        img.style.display = "block";
+        lastCapturedBase64 = dataUrl.split(",")[1] || "";
+        $("candidatesBox").innerHTML = `<p style="color:var(--gold-bright);">Analitzant miniatura amb Gemini...</p>`;
+        const cands = await identifyUnitWithAI(lastCapturedBase64);
+        renderScanCandidates(cands);
+      }catch(err){
+        showScanError(err.message);
+        renderScanCandidates([]);
+      }
+    });
+
+    // Sheet modal
+    $("openSheetBtn").onclick = ()=> renderSheet(state.activeUnitId);
+
+    // Catalog JSON modal
+    $("openCatalogBtn").onclick = ()=>{
+      $("jsonEditor").value = JSON.stringify(state.units, null, 2);
+      openModal("catalogModal");
+    };
+    $("saveJsonBtn").onclick = ()=>{
+      try{
+        const parsed = JSON.parse($("jsonEditor").value);
+        if(!Array.isArray(parsed) || !parsed.length) throw new Error("Cal un array no buit d'unitats.");
+        state.units = parsed;
+        saveState();
+        showToast("Catàleg unitats.json guardat.");
+      }catch(err){
+        showToast("JSON no vàlid: " + err.message);
+      }
+    };
+    $("exportJsonBtn").onclick = ()=>{
+      const blob = new Blob([JSON.stringify(state.units, null, 2)], { type:"application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "unitats.json"; a.click();
+      URL.revokeObjectURL(url);
+    };
+    $("importJsonBtn").onclick = ()=> $("importJsonInput").click();
+    $("importJsonInput").addEventListener("change", e=>{
+      const file = e.target.files?.[0];
+      if(!file) return;
+      const reader = new FileReader();
+      reader.onload = ()=>{
         try{
-          const cands = await identifyUnitWithAI(lastCapturedBase64);
-          renderScanCandidates(cands);
+          const parsed = JSON.parse(String(reader.result || "[]"));
+          if(!Array.isArray(parsed) || !parsed.length) throw new Error("Array buit.");
+          state.units = parsed;
+          $("jsonEditor").value = JSON.stringify(state.units, null, 2);
+          saveState();
+          showToast("Catàleg importat.");
         }catch(err){
-          $("scanError").textContent = "Error d'IA: " + (err?.message || "no s'ha pogut analitzar");
-          $("scanError").style.display = "block";
-          renderScanCandidates([]);
-          showToast("Error en l'anàlisi d'IA");
+          showToast("Error important JSON: " + err.message);
         }
       };
-      img.src = ev.target.result;
-    };
-    reader.readAsDataURL(file);
-  };
+      reader.readAsText(file);
+    });
 
-  $("saveJsonBtn").onclick = ()=>{
-    try{
-      const arr = JSON.parse($("jsonEditor").value);
-      if(!Array.isArray(arr)) throw new Error("Ha de ser un array JSON.");
-      state.units = arr;
-      saveState();
-      showToast("Catàleg guardat.");
-    }catch(err){
-      showToast("JSON no vàlid: " + err.message);
-    }
-  };
-  $("exportJsonBtn").onclick = ()=>{
-    const blob = new Blob([JSON.stringify(state.units, null, 2)], {type:"application/json"});
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "unitats.json";
-    a.click();
-  };
-  $("importJsonBtn").onclick = ()=>$("importJsonInput").click();
-  $("importJsonInput").onchange = async e=>{
-    const f = e.target.files?.[0]; if(!f) return;
-    try{
-      const arr = JSON.parse(await f.text());
-      if(!Array.isArray(arr)) throw new Error("Ha de ser un array JSON.");
-      state.units = arr;
-      $("jsonEditor").value = JSON.stringify(state.units, null, 2);
-      saveState();
-      showToast("unitats.json importat.");
-    }catch(err){ showToast("Error important: " + err.message); }
-  };
+    // Sync modal
+    $("openSyncBtn").onclick = ()=>{
+      $("syncUrlInput").value = syncCfg.url || "";
+      $("syncRoomInput").value = syncCfg.room || "partida-01";
+      openModal("syncModal");
+    };
+    $("syncUrlInput").addEventListener("input", e=>{ syncCfg.url = e.target.value.trim(); saveSyncCfg(); });
+    $("syncRoomInput").addEventListener("input", e=>{ syncCfg.room = e.target.value.trim() || "partida-01"; saveSyncCfg(); });
+    $("syncPushBtn").onclick = ()=> pushToCloud(false);
+    $("syncPullBtn").onclick = ()=> pullFromCloud(false);
+    $("syncAutoBtn").onclick = ()=>{
+      syncCfg.auto = !syncCfg.auto;
+      saveSyncCfg();
+      applyAutoSync();
+    };
+  }
+
+  buildPanels();
+  render();
+  bindEvents();
+  applyAutoSync();
 })();
 </script>
+
 </body>
 </html>
